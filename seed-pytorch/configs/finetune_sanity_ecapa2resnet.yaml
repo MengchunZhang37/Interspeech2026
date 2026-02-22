@@ -1,0 +1,90 @@
+# =====================================================================
+# Sanity Check: ECAPA-TDNN → Adapter → SEED (trained on ResNetSE34V2)
+# =====================================================================
+# This test verifies the adapter can bridge ECAPA-TDNN embeddings (256-d)
+# into the embedding space of ResNetSE34V2 (256-d) that SEED was
+# originally trained on.
+# =====================================================================
+
+# --- Reference encoder (SEED's original backbone) ---
+# ResNetSE34V2 was trained with nOut=512, n_mels=64, encoder_type=ASP
+backbone: ResNetSE34V2
+C: 512
+nOut: 512
+n_mels: 64
+encoder_type: ASP
+pretrained_backbone_model: ./pretrained/official_resnetse34V2.model
+
+# --- New encoder (the one we want to use instead) ---
+# ECAPA-TDNN uses nOut=256, n_mels=80, encoder_type=ECA
+ft_new_encoder: ECAPA_TDNN
+ft_new_encoder_weights: ./pretrained/official_ecapatdnn.model
+ft_new_encoder_C: 1024
+ft_new_encoder_nOut: 256
+ft_new_encoder_type: ECA
+ft_new_encoder_n_mels: 80
+
+# --- SEED diffusion (pretrained on ResNetSE34V2) ---
+pretrained_diffusion_model: ./pretrained/resnet34V2_SEED_evalseed_2690.model
+train_diffusion: True
+diffusion_network: rdm_mlp
+diffusion_pipeline: ddpm
+diffusion_num_layers: 3
+
+# --- Adapter ---
+ft_adapter_type: mlp
+ft_adapter_num_layers: 2
+ft_adapter_dropout: 0.0
+ft_adapter_learnable_scale: True
+ft_adapter_activation: silu
+# NOTE: Procrustes adapter requires same dims, but here 256→512, so only mlp/linear work
+
+# --- Warmup stage ---
+ft_warmup_epochs: 30
+ft_warmup_lr: 1e-3
+ft_warmup_optimizer: adam
+ft_warmup_scheduler: steplr
+ft_warmup_w_mse: 1.0
+ft_warmup_w_cos: 0.5
+ft_warmup_w_mmd: 0.1
+ft_warmup_w_moment: 0.1
+ft_warmup_diag_interval: 5
+
+# --- Finetune stage ---
+ft_finetune_epochs: 60
+ft_finetune_lr: 5e-4
+optimizer: adamW
+scheduler: steplr
+lr_decay: 1
+lr_decay_interval: 1
+
+# --- Diffusion params (same as original SEED) ---
+predict_type: sample
+self_cond: True
+normalize_type: l2
+conditional_diffusion: False
+loss_type: l1
+
+# --- Data ---
+# n_mels must match the REFERENCE encoder (ResNetSE34V2 = 64)
+n_mels: 64
+log_input: True
+train_list: ./datasets/manifests/train_libritts+light_1000h.txt
+test_list: ./datasets/manifests/vox1-O.txt
+extra_test_list: ./datasets/manifests/vcmix_test.txt
+train_path: null
+test_path: ./datasets/vox1-evals
+musan_path: ./datasets/musan
+rir_path: ./datasets/simulated_rirs
+
+# --- Training ---
+batch_size: 200
+max_frames: 200
+eval_frames: 400
+num_eval: 10
+nDataLoaderThread: 8
+test_interval: 5
+seed: 42
+
+# --- Save ---
+save_path: exps/sanity_ecapa2resnet

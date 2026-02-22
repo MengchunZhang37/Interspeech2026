@@ -1,5 +1,5 @@
 # Speaker extraction model parameters
-model: ECAPA_TDNN
+backbone: ECAPA_TDNN
 log_input: True
 trainfunc: softmaxproto
 nPerSpeaker: 1

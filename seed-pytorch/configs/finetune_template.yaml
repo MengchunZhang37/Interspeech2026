@@ -1,0 +1,127 @@
+# =====================================================================
+# SEED Finetuning Template Configuration
+# =====================================================================
+#
+# This template shows all configurable options for the finetuning pipeline.
+# Copy this file and modify for your specific task/encoder combination.
+#
+# Pipeline:  NewEncoder → Adapter → SEED Diffusion → Enhanced Embedding
+#
+# The two stages are:
+#   1. Warmup:   Train adapter to align new encoder → SEED encoder space
+#   2. Finetune: Train adapter + SEED diffusion jointly
+#
+# =====================================================================
+
+# ---- Reference encoder (SEED's original backbone) ----
+# This is the encoder that SEED was trained on. During warmup, the adapter
+# learns to map new encoder embeddings into this encoder's embedding space.
+backbone: ECAPA_TDNN          # Options: ECAPA_TDNN, ResNetSE34V2
+C: 1024                        # Channel size for reference encoder
+nOut: 256                      # Output embedding dimension
+encoder_type: ECA              # ECA for ECAPA, SAP for ResNet
+pretrained_backbone_model: ./pretrained/official_ecapatdnn.model
+
+# ---- New encoder (the encoder you want to use) ----
+# This can be any encoder: a different speaker model, an emotion model, etc.
+# For custom encoders, register them via EncoderRegistry.register() before training.
+ft_new_encoder: ResNetSE34V2   # Name (must be in EncoderRegistry)
+ft_new_encoder_weights: ./pretrained/official_resnetse34V2.model
+ft_new_encoder_C: 512          # Encoder-specific channel size
+ft_new_encoder_nOut: 256       # Output embedding dimension
+ft_new_encoder_type: SAP       # Encoder-specific type parameter
+
+# ---- SEED diffusion model ----
+pretrained_diffusion_model: ./pretrained/ecapa_SEED_evalseed_898.model
+train_diffusion: True
+diffusion_network: rdm_mlp
+diffusion_pipeline: ddpm
+diffusion_num_layers: 3
+
+# ---- Adapter configuration ----
+# The adapter bridges the embedding space gap between encoders.
+#
+# Type options:
+#   - "linear":     Single linear + LayerNorm. Fast but low capacity.
+#   - "mlp":        Multi-layer MLP with residual + LayerNorm. Recommended.
+#   - "procrustes": Orthogonal Procrustes init + learnable affine.
+#                   Only works when source_dim == target_dim.
+ft_adapter_type: mlp
+ft_adapter_num_layers: 2       # Only for MLP: number of layers (2-3 recommended)
+ft_adapter_hidden_dim: null    # null = auto (max(src,tgt)*2)
+ft_adapter_dropout: 0.0
+ft_adapter_spectral_norm: False
+ft_adapter_learnable_scale: True
+ft_adapter_activation: silu    # Options: silu, relu, gelu
+
+# ---- Stage 1: Adapter Warmup ----
+# Both encoders are frozen. Only the adapter is trained.
+ft_warmup_epochs: 30           # Number of warmup epochs
+ft_warmup_lr: 1e-3             # Learning rate
+ft_warmup_optimizer: adam
+ft_warmup_scheduler: steplr
+ft_warmup_diag_interval: 5     # Run diagnostics every N epochs
+
+# Warmup loss weights:
+#   - w_mse:    Point-wise MSE (requires paired data) — primary alignment signal
+#   - w_cos:    Cosine similarity loss — aligns direction on hypersphere
+#   - w_mmd:    Maximum Mean Discrepancy — distributional alignment
+#   - w_moment: Moment matching (mean + variance) — lightweight distributional
+ft_warmup_w_mse: 1.0
+ft_warmup_w_cos: 0.5
+ft_warmup_w_mmd: 0.1
+ft_warmup_w_moment: 0.1
+
+# ---- Stage 2: SEED Finetuning ----
+# Adapter + SEED diffusion are trained jointly.
+ft_finetune_epochs: 60
+ft_finetune_lr: 5e-4
+
+# ---- Optimizer / Scheduler (for finetune stage) ----
+optimizer: adamW
+scheduler: steplr
+lr: 5e-4
+lr_decay: 1
+lr_decay_interval: 1
+weight_decay: 5e-5
+grad_clip: 9999
+
+# ---- Diffusion parameters (same as original SEED) ----
+predict_type: sample
+self_cond: True
+normalize_type: l2
+conditional_diffusion: False
+loss_type: l1
+train_timesteps: 1000
+sample_timesteps: 50
+use_ddim: False
+feature_ensemble: False
+ema: 0                         # Set >0 (e.g., 0.9999) for EMA on diffusion
+
+# ---- Data ----
+n_mels: 80
+log_input: True
+train_list: ./datasets/manifests/train_libritts+light_1000h.txt
+test_list: ./datasets/manifests/vox1-O.txt
+extra_test_list: ./datasets/manifests/vcmix_test.txt
+train_path: null               # null = absolute paths in train_list
+test_path: ./datasets/vox1-evals
+musan_path: ./datasets/musan
+rir_path: ./datasets/simulated_rirs
+
+# ---- Training ----
+batch_size: 200
+max_frames: 200
+eval_frames: 400
+num_eval: 10
+nDataLoaderThread: 8
+test_interval: 5
+seed: 42
+
+# ---- Evaluation ----
+dcf_p_target: 0.05
+dcf_c_miss: 1
+dcf_c_fa: 1
+
+# ---- Save ----
+save_path: exps/finetune_experiment
