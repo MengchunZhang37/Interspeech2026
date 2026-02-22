@@ -41,11 +41,12 @@ parser.add_argument('--seed',               type=int,   default=random.randint(0
 
 ## Wandb logger
 parser.add_argument('--project',            default='SEED',                 help='Main project name and Wandb project name.')
-parser.add_argument('--entity',             default='seed_guys',            help='Wandb entity name.')
+parser.add_argument('--entity',             default=None,                   help='Wandb entity name. If None, uses the logged-in user default entity.')
 parser.add_argument('--group',              default='seed_tuning',          help='Wandb group name.')
 parser.add_argument('--name',               default='baseline',             help='Experiment name.')
 parser.add_argument('--description',        default='')
 parser.add_argument('--wandb',              action='store_true',            help='Enable wandb logging')
+parser.add_argument('--wandb_config',       type=str,   default='wandb_config.yaml',  help='Path to wandb config file with API key and optional entity/project settings')
 
 
 ## Training details
@@ -194,20 +195,46 @@ def main_worker(gpu, ngpus_per_node, args):
 
     # Initialize wandb
     if args.gpu == 0 and args.wandb:
+        wandb_entity  = args.entity
+        wandb_project = args.project
+
+        # Load wandb config and authenticate if provided
+        if args.wandb_config and os.path.exists(args.wandb_config):
+            try:
+                with open(args.wandb_config, 'r') as f:
+                    wandb_cfg = yaml.load(f, Loader=yaml.FullLoader)
+                if wandb_cfg and 'api_key' in wandb_cfg and wandb_cfg['api_key']:
+                    wandb.login(key=wandb_cfg['api_key'])
+                    print(f"WandB: Authenticated using config from: {args.wandb_config}")
+                else:
+                    print(f"WandB: No 'api_key' found in {args.wandb_config}. Using existing credentials.")
+                # Allow config file to override entity/project if not set via CLI
+                if wandb_cfg and wandb_entity is None and 'entity' in wandb_cfg:
+                    wandb_entity = wandb_cfg['entity']
+                if wandb_cfg and 'project' in wandb_cfg:
+                    wandb_project = wandb_cfg['project']
+            except Exception as e:
+                print(f"WandB: Failed to load config from {args.wandb_config}: {e}")
+                print("  Falling back to existing WandB credentials...")
+        elif args.wandb_config:
+            print(f"WandB: Config file not found at {args.wandb_config}. Using existing credentials.")
+
+        # Log the entity/project being used
+        entity_display = wandb_entity if wandb_entity else "(auto-detect from logged-in user)"
+        print(f"WandB: Initializing run - entity: {entity_display}, project: {wandb_project}")
+
         wandb.init(
-            project=args.project,
-            entity=args.entity,
+            project=wandb_project,
+            entity=wandb_entity,   # None = auto-detect from logged-in user
             group=args.group,
             name=args.name,
             config=vars(args),
         )
+        print(f"WandB: Run initialized at: {wandb.run.url}")
         # Log model architecture
         wandb.watch(task)
 
     if args.gpu == 0:
-        ## Write args to scorefile
-        scorefile = open(args.result_save_path+"/scores.txt", "a+")
-
         print("Diffusion use:", args.train_diffusion)
         if args.train_diffusion:
             print("Diffusion training  timesteps:",  args.train_timesteps)
@@ -242,29 +269,16 @@ def main_worker(gpu, ngpus_per_node, args):
         trainer.load_parameters("diffusion_network", args.pretrained_diffusion_model)
     """ We didn't implement the continue training code. (TODO)"""
 
-    if args.extract_embedding_from_audio_filelist != "" or args.extract_embedding_from_audio_path != "":
+    if args.extract_embedding_from_audio_filelist or args.extract_embedding_from_audio_path:
         trainer.extract_embedding(audio_file_list=args.extract_embedding_from_audio_filelist, 
                                   audio_file_path=args.extract_embedding_from_audio_path, 
                                   save_path=args.save_path)
         return
 
-    ## Initialise data loader
-    train_dataset = train_dataset_loader(**vars(args))
-
-    train_loader = torch.utils.data.DataLoader(
-        train_dataset,
-        batch_size=args.batch_size,
-        num_workers=args.nDataLoaderThread,
-        shuffle=True,
-        pin_memory=False,
-        worker_init_fn=worker_init_fn,
-        drop_last=True,
-    )
-
-
-    ## Evaluation code - must run on single GPU
-    if args.eval == True :
-        if args.gpu == 0: print('Test list: ',args.test_list)
+    ## Evaluation code - handle early if in eval mode
+    if args.eval == True:
+        if args.gpu == 0: 
+            print('Test list: ',args.test_list)
         
         eer, mindcf, threshold = trainer.evaluateFromList(**vars(args), args=args)
 
@@ -277,10 +291,28 @@ def main_worker(gpu, ngpus_per_node, args):
                 wandb.log({
                     f"eval/EER_{test_name}": eer,
                     f"eval/MinDCF_{test_name}": mindcf,
-                    "epoch": it
                 })
+                # Properly finish wandb session in eval mode
+                wandb.finish()
+        
+        return  # Early return prevents training dataset loading
 
-        return
+    ## Initialise data loader (only reached in training mode)
+    train_dataset = train_dataset_loader(**vars(args))
+
+    train_loader = torch.utils.data.DataLoader(
+        train_dataset,
+        batch_size=args.batch_size,
+        num_workers=args.nDataLoaderThread,
+        shuffle=True,
+        pin_memory=False,
+        worker_init_fn=worker_init_fn,
+        drop_last=True,
+    )
+
+    ## Initialize scorefile for training mode only
+    if args.gpu == 0:
+        scorefile = open(args.result_save_path+"/scores.txt", "a+")
 
     ## Save training code and params
     if args.gpu == 0:
