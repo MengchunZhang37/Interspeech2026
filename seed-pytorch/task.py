@@ -452,8 +452,26 @@ class ModelTrainer(object):
 
         if target_model == "backbone":
             model = self.backbone
+            # Handle checkpoints saved with framework wrappers (e.g., Lightning, custom training wrappers)
+            # Strip '__L__.' prefix if present to match bare model structure
+            new_state_dict = {}
+            for k, v in state_dict.items():
+                if k.startswith('__L__.'):
+                    new_state_dict[k.replace('__L__.', '', 1)] = v
+                else:
+                    new_state_dict[k] = v
+            state_dict = new_state_dict
         elif target_model == "diffusion_network":
             model = self.diffusion_network
+            # Handle checkpoints saved from DiffusionPipeline wrapper hierarchy
+            # Strip 'pipeline.model.' prefix if present to match bare RDMMLP structure
+            new_state_dict = {}
+            for k, v in state_dict.items():
+                if k.startswith('pipeline.model.'):
+                    new_state_dict[k.replace('pipeline.model.', '', 1)] = v
+                else:
+                    new_state_dict[k] = v
+            state_dict = new_state_dict
         else:
             raise ValueError(f"Invalid target model: {target_model}")
 

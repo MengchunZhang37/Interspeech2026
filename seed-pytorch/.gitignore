@@ -122,3 +122,10 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+
+# wandb
+wandb_config.yaml
+
+# datasets
+datasets
+datasets/
